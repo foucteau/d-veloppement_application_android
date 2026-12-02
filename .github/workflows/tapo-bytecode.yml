@@ -1,8 +1,8 @@
 name: Tapo exhaustive bytecode inventory
 on:
+  workflow_dispatch:
   push:
     branches: [analyse/tapo-d205]
-    paths: ['.github/workflows/tapo-bytecode.yml']
 permissions:
   contents: read
 jobs:
