@@ -1,0 +1,44 @@
+name: Tapo static analysis
+on:
+  push:
+    branches: [analyse/tapo-d205]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download tools and archive
+        run: |
+          python -m pip install gdown
+          gdown 1rALpXXl9F0UcTT-_Pad7MCPrrjvtWuoR -O tapo.xapk
+          sha256sum tapo.xapk
+          unzip -tq tapo.xapk
+          curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip -o jadx.zip
+          unzip -q jadx.zip -d jadx
+          unzip -q tapo.xapk -d apk
+      - name: Decompile and locate events
+        run: |
+          mkdir -p report
+          find apk -name '*.apk' > report/apks.txt
+          while IFS= read -r file; do
+            name=$(basename "$file" .apk)
+            bash jadx/bin/jadx -j 2 --no-res -d "decoded/$name" "$file" >> report/jadx.log 2>&1 || true
+          done < report/apks.txt
+          test -d decoded
+          find decoded -name '*.java' > report/java-files.txt
+          test -s report/java-files.txt
+          grep -RinE 'DOORBELL_IS_PRESSED_MSG_PUSH|iotDoorBellRing|IOT_DOOR_BELL_RING|DOORBELL_VIDEO_CALL|tapo_notification_channel_door_bell_ring|FirebaseMessagingService|onMessageReceived|onNewToken' decoded > report/matches.txt || true
+          head -c 40000 report/matches.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tapo-analysis-report
+          path: report/
+          retention-days: 7
