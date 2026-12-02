@@ -1,0 +1,67 @@
+name: Tapo exhaustive bytecode inventory
+on:
+  push:
+    branches: [analyse/tapo-d205]
+    paths: ['.github/workflows/tapo-bytecode.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Acquire archive and analysis tools
+        run: |
+          pip install gdown androguard==4.1.3
+          gdown 1rALpXXl9F0UcTT-_Pad7MCPrrjvtWuoR -O tapo.xapk
+          unzip -q tapo.xapk -d apk
+      - name: Inventory methods and control flow
+        run: |
+          mkdir report
+          python - <<'PY'
+          import zipfile,pathlib,re,json,collections
+          from androguard.core.dex import DEX
+          from androguard.core.analysis.analysis import Analysis
+          from loguru import logger
+          logger.remove()
+          counts=collections.Counter()
+          with open('report/methods.jsonl','w') as f, open('report/native.txt','w') as n, open('report/errors.txt','w') as err:
+            for apk in pathlib.Path('apk').rglob('*.apk'):
+              with zipfile.ZipFile(apk) as z:
+                for name in z.namelist():
+                  if name.endswith('.so'):
+                    print(apk.name,name,z.getinfo(name).file_size,file=n)
+                  if not re.fullmatch(r'classes\d*\.dex',name): continue
+                  try:
+                    d=DEX(z.read(name))
+                    a=Analysis(d)
+                    for c in d.get_classes():
+                      counts['classes']+=1
+                      for m in c.get_methods():
+                        counts['methods']+=1
+                        try:
+                          code=m.get_code()
+                          ops=collections.Counter(i.get_name() for i in m.get_instructions()) if code else {}
+                          ma=a.get_method(m)
+                          blocks=[]
+                          if code and ma:
+                            for b in ma.get_basic_blocks().gets():
+                              blocks.append([b.start,b.end,[x[2].start for x in b.childs]])
+                          counts['blocks']+=len(blocks)
+                          counts['instructions']+=sum(ops.values())
+                          print(json.dumps(dict(apk=apk.name,dex=name,cls=c.get_name(),method=m.get_name(),descriptor=m.get_descriptor(),ops=ops,blocks=blocks)),file=f)
+                        except Exception as e:
+                          counts['method_errors']+=1
+                          print(c.get_name(),m.get_name(),type(e).__name__,file=err)
+                  except Exception as e:
+                    counts['dex_errors']+=1
+                    print(apk.name,name,type(e).__name__,file=err)
+          print(dict(counts))
+          pathlib.Path('report/summary.json').write_text(json.dumps(counts))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tapo-bytecode-inventory
+          path: report/
+          retention-days: 7
